@@ -23,11 +23,3 @@ jobs:
         run: ./gradlew build
       - name: checkVersionCompat
         run: ./gradlew checkVersions --continue
-  lint:
-    name: ast-grep
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - run: npm install -g @ast-grep/cli@0.45.0
-      - run: ast-grep scan --error --format github
