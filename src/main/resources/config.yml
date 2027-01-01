@@ -1,26 +1,10 @@
 # whatever floats your boat
 language: en_us
-modules:
-  obu:
-    enabled: true
-  drydock:
-    enabled: true
-  axiom:
-    enabled: false
-database:
-  type: "sqlite" # sqlite, mariadb
-  host: "localhost"
-  port: 3306
-  database: "wake"
-  username: "root"
-  password: "password"
-  pool:
-    maximum_connections: 5 # 2-50
-    minimum_idle: 1 # 0-maximum_connections
-sync: # cross-server cache invalidation via Valkey pub-sub (requires shared mariadb/valkey instance)
-  enabled: false
-  verbose_logging: false
-  redis:
-    host: "localhost"
-    port: 6379
-    password: ""
+
+# changes in this block need a restart to apply
+features:
+  obu: false # OpenBoatUtils: /wobu changes boat physics
+
+obu:
+  persistent-player-states: true # players keep obu settings on relog
+  show-defaults: true  # show the default in parentheses behind a value

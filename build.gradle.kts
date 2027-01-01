@@ -1,43 +1,16 @@
 @file:Suppress("VulnerableLibrariesLocal")
+
 import xyz.jpenilla.runpaper.task.RunServer
+import xyz.jpenilla.runtask.service.DownloadsAPIService
 
 plugins {
-    id("java-library")
-    id("xyz.jpenilla.run-paper") version "3.0.2"
-    id("com.gradleup.shadow") version "8.3.10"
-    id("wake-testenv")
+    java
+    id("io.github.ben-manes.versions") version "0.67.0"
+    id("xyz.jpenilla.run-paper") version "3.2.0" apply false
 }
 
-repositories {
-    mavenCentral()
-    maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.codemc.io/repository/maven-releases/")
-    maven("https://repo.aikar.co/content/groups/aikar/")
-}
-
-dependencies {
-    compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
-    implementation("com.github.retrooper:packetevents-spigot:2.14.0")
-
-    compileOnly("com.zaxxer:HikariCP:5.1.0")
-    compileOnly("org.xerial:sqlite-jdbc:3.46.0.0")
-    compileOnly("org.mariadb.jdbc:mariadb-java-client:3.4.0")
-    compileOnly("io.lettuce:lettuce-core:6.8.2.RELEASE")
-    implementation("co.aikar:idb-core:1.0.0-SNAPSHOT")
-    implementation("co.aikar:idb-bukkit:1.0.0-SNAPSHOT")
-}
-
-java {
-    toolchain.languageVersion = JavaLanguageVersion.of(25)
-    withSourcesJar()
-}
-
-tasks.withType<JavaCompile>().configureEach {
-    options.release = 21
-}
-
-val claimed = mapOf(
-    "1.21" to "1.21-R0.1-SNAPSHOT",
+val paperVersions = mapOf(
+    "1.21" to "1.21-R0.1-SNAPSHOT", // built against
     "1.21.1" to "1.21.1-R0.1-SNAPSHOT",
     "1.21.3" to "1.21.3-R0.1-SNAPSHOT",
     "1.21.4" to "1.21.4-R0.1-SNAPSHOT",
@@ -47,108 +20,141 @@ val claimed = mapOf(
     "1.21.8" to "1.21.8-R0.1-SNAPSHOT",
     "1.21.9" to "1.21.9-R0.1-SNAPSHOT",
     "1.21.10" to "1.21.10-R0.1-SNAPSHOT",
-    "1.21.11" to "1.21.11-R0.1-SNAPSHOT",
+    "1.21.11" to "1.21.11-R0.1-SNAPSHOT", // manually tested 1.0-2.0
     "26.1.1" to "26.1.1.build.29-alpha",
     "26.1.2" to "26.1.2.build.74-stable",
-    "26.2" to "26.2.build.111-stable",
-    "26.3" to "26.3.build.181-stable",
+    "26.2" to "26.2.build.135-stable",
+    "26.3" to "26.3.build.278-stable",
+    "26.4.1" to "26.4.1.build.94-beta", // manually tested 3.0+
 )
+val serverTestVersions = listOf("1.21.1", "26.4.1")
 
-val matrixFiles = mapOf(
-    "eula.txt" to "eula=true",
-    "server.properties" to """
-        server-port=25565
-        enable-rcon=true
-        rcon.password=wake-dev
-        rcon.port=25585
-        difficulty=peaceful
-        gamemode=creative
-        level-type=flat
-        spawn-protection=0
-        white-list=false
-    """,
-    "spigot.yml" to """
-        settings:
-          moved-wrongly-threshold: 1000
-          moved-too-quickly-multiplier: 1000
-    """,
-).mapValues { (_, content) -> content.trimIndent() + "\n" }
+fun javaFor(paperVersion: String) = if (paperVersion.startsWith("1.21")) 21 else 25
 
-val compileClaimed = claimed.map { (version, coordinate) ->
-    val release = if (version.startsWith("26.")) 25 else 21
-    @Suppress("UnstableApiUsage")
-    val pinned = configurations.resolvable("paperApi$version") {
+repositories {
+    mavenCentral()
+    maven("https://repo.papermc.io/repository/maven-public/")
+}
+
+dependencies {
+    val paperApi = "io.papermc.paper:paper-api:${paperVersions["1.21"]}"
+    compileOnly(paperApi)
+    compileOnly("org.jspecify:jspecify:1.0.1")
+    implementation("io.github.openboatutils:protocol:0.5.3")
+
+    testImplementation(paperApi)
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.46.0.0")
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+    withSourcesJar()
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 21
+    options.encoding = "UTF-8"
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+}
+
+tasks.test {
+    exclude("**/servertest/**")
+}
+
+tasks.processResources {
+    val version = project.version
+    inputs.property("version", version)
+    filesMatching("plugin.yml") { expand("version" to version) }
+}
+
+tasks.jar {
+    from(configurations.runtimeClasspath.map { files -> files.map(::zipTree) }) { exclude("META-INF/**") }
+}
+
+val checkVersions = tasks.register("checkVersions") {
+    group = "wake"
+    description = "Compile against every supported Paper version"
+}
+
+paperVersions.forEach { (version, api) ->
+    val javaVersion = javaFor(version)
+    val classpath = configurations.create("paper$version") {
         extendsFrom(configurations.compileOnly.get(), configurations.implementation.get())
-        attributes {
-            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
-            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
-            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
-            attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, release)
-        }
-        resolutionStrategy.eachDependency {
-            if (requested.name == "paper-api") useVersion(coordinate)
-        }
+        attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, javaVersion)
+        resolutionStrategy.eachDependency { if (requested.name == "paper-api") useVersion(api) }
     }
-    val home = file("testenv/matrix/$version")
+    val compile = tasks.register<JavaCompile>("compileAgainst$version") {
+        description = "Compile against Paper $version"
+        source(sourceSets.main.get().java)
+        this.classpath = classpath
+        destinationDirectory = layout.buildDirectory.dir("versions/$version")
+        javaCompiler = javaToolchains.compilerFor(java.toolchain)
+        options.release = javaVersion
+    }
+    checkVersions { dependsOn(compile) }
+
     tasks.register<RunServer>("run$version") {
         group = "wake"
-        description = "Runs a Paper $version server with this build's jar"
+        description = "Starts Paper $version with Wake in run/$version"
         minecraftVersion(version)
-        runDirectory(home)
-        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(release) }
-        jvmArgs("-Xms1G", "-Xmx4G")
-        pluginJars.from(tasks.shadowJar)
-        val seed = matrixFiles
-        doFirst {
-            home.mkdirs()
-            seed.forEach { (name, content) -> File(home, name).takeIf { !it.exists() }?.writeText(content) }
-        }
-    }
-    tasks.register<JavaCompile>("compileAgainst$version") {
-        group = "wake"
-        description = "Compiles the source against paper-api $coordinate"
-        source(sourceSets.main.get().java)
-        classpath = files(pinned)
-        destinationDirectory = layout.buildDirectory.dir("classes/claimed/$version")
-        javaCompiler = javaToolchains.compilerFor { languageVersion = java.toolchain.languageVersion }
-        options.release = release
+        runDirectory(file("run/$version"))
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(javaVersion) }
+        pluginJars.from(tasks.jar)
+        maxHeapSize = "6G"
+        systemProperty("com.mojang.eula.agree", true)
     }
 }
 
-tasks.register("checkVersions") {
-    group = "wake"
-    description = "Compiles the source against every Paper version Wake claims"
-    dependsOn(compileClaimed)
+abstract class ServerTest : Test() {
+    @get:Input
+    abstract val paperVersion: Property<String>
+
+    @get:Internal
+    abstract val paper: Property<DownloadsAPIService>
+
+    override fun executeTests() {
+        systemProperty("paper", paper.get().resolveBuild(progressLoggerFactory, paperVersion.get(), DownloadsAPIService.Build.Latest))
+        super.executeTests()
+    }
 }
 
-tasks.runServer {
-    minecraftVersion("1.21.11")
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
-    jvmArgs("-Xms2G", "-Xmx6G")
-    pluginJars.from(tasks.shadowJar)
+val helperPlugin = tasks.register<Jar>("helperPlugin") {
+    description = "Builds the server test helper plugin"
+    archiveFileName = "helper.jar"
+    destinationDirectory = layout.buildDirectory.dir("serverTest")
+    from(sourceSets.test.map { it.output }) { include("**/HelperPlugin.class") }
+    from("src/test/resources/servertest")
 }
 
-tasks {
-    processResources {
-        val props = mapOf("version" to project.version)
-        inputs.properties(props)
-        filesMatching("plugin.yml") {
-            expand(props)
-        }
+val serverTests = serverTestVersions.map { version ->
+    tasks.register<ServerTest>("serverTest$version") {
+        group = "verification"
+        description = "Tests Wake on a real Paper $version server"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        include("**/servertest/**")
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(javaFor(version)) }
+        paperVersion = version
+        paper = DownloadsAPIService.paper(project)
+        val directory = layout.buildDirectory.dir("serverTest/$version")
+        val plugins = files(tasks.jar, helperPlugin)
+        inputs.files(plugins)
+        outputs.upToDateWhen { false }
+        systemProperty("directory", directory.get().asFile.path)
+        systemProperty("junit.jupiter.execution.parallel.enabled", true)
+        systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")
+        doFirst { systemProperty("plugins", plugins.asPath) }
     }
+}
 
-    jar {
-        enabled = false
-    }
-
-    shadowJar {
-        archiveClassifier = ""
-        relocate("com.github.retrooper.packetevents", "dev.muggel.wake.libs.packetevents.api")
-        relocate("io.github.retrooper.packetevents", "dev.muggel.wake.libs.packetevents.impl")
-        relocate("co.aikar.idb", "dev.muggel.wake.libs.idb")
-    }
-
-    assemble {
-        dependsOn(shadowJar)
-    }
+tasks.register("serverTest") {
+    group = "verification"
+    description = "Tests Wake on real servers with a fake client"
+    dependsOn(serverTests)
 }

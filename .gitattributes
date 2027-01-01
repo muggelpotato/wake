@@ -4,11 +4,11 @@
 # Linux start script should use lf
 /gradlew        text eol=lf
 
+# Wake compares these line by line with the files on the server
+*.yml           text eol=lf
+
 # These are Windows script files and should use crlf
 *.bat           text eol=crlf
 
 # Binary files should be left untouched
 *.jar           binary
-
-# Test tooling, not the project's language
-/testenv/**     linguist-vendored

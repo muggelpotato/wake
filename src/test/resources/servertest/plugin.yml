@@ -1,0 +1,8 @@
+name: helper
+version: '1'
+main: dev.muggel.wake.servertest.HelperPlugin
+api-version: '1.21'
+commands:
+  permission:
+  permissions:
+  listeners:
